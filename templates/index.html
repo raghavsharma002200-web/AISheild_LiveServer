@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AIShield — Hybrid ML Network Intrusion Detection</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="shield-icon">🛡️</span>
+    <div>
+      <h1>AIShield</h1>
+      <p class="subtitle">Hybrid ML-Based Network Intrusion Detection System</p>
+    </div>
+  </div>
+  <div class="status-area">
+    <div class="model-status {{ 'ready' if model_ready else 'not-ready' }}" id="model-status">
+      {% if model_ready %}
+        ● Model loaded
+      {% else %}
+        ● No trained model yet
+      {% endif %}
+    </div>
+    {% if not model_ready %}
+    <button id="train-now-btn" class="btn primary small">⚡ Train Now</button>
+    {% endif %}
+  </div>
+</header>
+<div id="train-banner" class="train-banner hidden"></div>
+
+<main class="container">
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="single">🔎 Single Record</button>
+    <button class="tab-btn" data-tab="batch">📄 Batch (CSV Upload)</button>
+    <button class="tab-btn" data-tab="website">🌐 Website Traffic</button>
+  </nav>
+
+  <!-- ============================= WEBSITE ANALYZER TAB ============================= -->
+  <section id="tab-website" class="tab-panel">
+    <div class="card website-card">
+      <div class="card-header">
+        <div>
+          <h2>🌐 Website Security Analyzer</h2>
+          <p class="hint">Enter a public website URL. AIShield checks reachability, HTTP response details, TLS, redirects, cookies and defensive security headers.</p>
+        </div>
+      </div>
+      <form id="website-form" class="website-form">
+        <input id="website-url" type="text" placeholder="https://example.com" autocomplete="url" required>
+        <button type="submit" class="btn primary" id="website-analyze-btn">Analyze Website</button>
+      </form>
+      <p class="hint">Free analysis — no Similarweb API key required. Visitor counts and private traffic logs are not exposed by a public URL.</p>
+      <div id="website-error" class="result-error hidden"></div>
+
+      <div id="website-result" class="website-result hidden">
+        <div class="website-domain" id="website-domain"></div>
+        <div class="website-status-row">
+          <span class="analysis-pill" id="website-reachability">● ONLINE</span>
+          <span class="analysis-pill" id="website-status-code">HTTP —</span>
+          <span class="analysis-pill" id="website-https">HTTPS —</span>
+        </div>
+
+        <div class="website-metric-grid">
+          <div class="metric-card"><span>Response time</span><strong id="metric-response-time">—</strong></div>
+          <div class="metric-card"><span>HTTP status</span><strong id="metric-status">—</strong></div>
+          <div class="metric-card"><span>Header coverage</span><strong id="metric-header-coverage">—</strong></div>
+          <div class="metric-card"><span>Redirects</span><strong id="metric-redirects">—</strong></div>
+        </div>
+
+        <div class="website-detail-grid">
+          <div class="metric-card detail-card">
+            <h3>🔐 TLS / HTTPS</h3>
+            <p><span>Protocol</span><strong id="detail-tls-version">—</strong></p>
+            <p><span>Cipher</span><strong id="detail-cipher">—</strong></p>
+            <p><span>Certificate expiry</span><strong id="detail-tls-expiry">—</strong></p>
+            <p><span>Days remaining</span><strong id="detail-tls-days">—</strong></p>
+          </div>
+          <div class="metric-card detail-card">
+            <h3>🌍 Network / HTTP</h3>
+            <p><span>Final URL</span><strong id="detail-final-url">—</strong></p>
+            <p><span>IP address(es)</span><strong id="detail-ips">—</strong></p>
+            <p><span>Content type</span><strong id="detail-content-type">—</strong></p>
+            <p><span>Server</span><strong id="detail-server">—</strong></p>
+          </div>
+        </div>
+
+        <div class="metric-card security-card">
+          <h3>🛡️ Defensive Security Header Checks</h3>
+          <div id="security-header-list" class="security-header-list"></div>
+        </div>
+
+        <div class="metric-card security-card">
+          <h3>🍪 Cookies</h3>
+          <div id="cookie-list" class="cookie-list"></div>
+        </div>
+
+        <div class="metric-card security-card">
+          <h3>🔎 Observations</h3>
+          <ul id="website-observations" class="observation-list"></ul>
+          <p class="website-note" id="website-note"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= SINGLE RECORD TAB ============================= -->
+  <section id="tab-single" class="tab-panel active">
+    <div class="panel-grid">
+
+      <form id="predict-form" class="card form-card">
+        <div class="card-header">
+          <h2>Traffic Record</h2>
+          <div class="sample-buttons">
+            <span>Load sample:</span>
+            <button type="button" class="chip normal" data-sample="normal">Normal</button>
+            <button type="button" class="chip dos" data-sample="dos">DoS</button>
+            <button type="button" class="chip probe" data-sample="probe">Probe</button>
+            <button type="button" class="chip r2l" data-sample="r2l">R2L</button>
+            <button type="button" class="chip u2r" data-sample="u2r">U2R</button>
+          </div>
+        </div>
+
+        {% for group_name, fields in feature_groups.items() %}
+        <fieldset>
+          <legend>{{ group_name }}</legend>
+          <div class="field-grid">
+            {% for field in fields %}
+            <div class="field">
+              <label for="{{ field }}">{{ field }}</label>
+              {% if field in categorical_options %}
+                <select id="{{ field }}" name="{{ field }}">
+                  {% for opt in categorical_options[field] %}
+                  <option value="{{ opt }}">{{ opt }}</option>
+                  {% endfor %}
+                </select>
+              {% else %}
+                <input type="number" step="any" id="{{ field }}" name="{{ field }}" value="0">
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </fieldset>
+        {% endfor %}
+
+        <div class="form-actions">
+          <button type="submit" class="btn primary" {{ 'disabled' if not model_ready }}>🛰️ Analyze Traffic</button>
+          <button type="reset" class="btn secondary">Reset</button>
+        </div>
+      </form>
+
+      <div class="card result-card">
+        <h2>Detection Result</h2>
+        <div id="result-empty" class="result-empty">
+          Submit a traffic record to see AIShield's hybrid verdict here.
+        </div>
+
+        <div id="result-content" class="result-content hidden">
+          <div id="verdict-badge" class="verdict-badge">—</div>
+
+          <div class="score-row">
+            <span>Final fused score</span>
+            <div class="score-bar"><div id="final-score-fill" class="score-fill"></div></div>
+            <span id="final-score-text">0%</span>
+          </div>
+          <div class="score-row">
+            <span>Supervised ensemble</span>
+            <div class="score-bar"><div id="supervised-score-fill" class="score-fill sub"></div></div>
+            <span id="supervised-score-text">0%</span>
+          </div>
+          <div class="score-row">
+            <span>Anomaly score (Isolation Forest)</span>
+            <div class="score-bar"><div id="anomaly-score-fill" class="score-fill sub"></div></div>
+            <span id="anomaly-score-text">0%</span>
+          </div>
+
+          <h3>Model-by-model votes</h3>
+          <table class="votes-table">
+            <thead><tr><th>Model</th><th>Score</th><th>Vote</th></tr></thead>
+            <tbody id="votes-body"></tbody>
+          </table>
+        </div>
+
+        <div id="result-error" class="result-error hidden"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= BATCH CSV TAB ============================= -->
+  <section id="tab-batch" class="tab-panel">
+    <div class="card">
+      <h2>Batch Prediction (CSV Upload)</h2>
+      <p class="hint">
+        Upload a CSV with the same raw feature columns as training data (a <code>label</code>
+        column, if present, is ignored). Each row will be scored by the full hybrid pipeline.
+      </p>
+      <form id="csv-form">
+        <input type="file" id="csv-file" name="file" accept=".csv" required>
+        <button type="submit" class="btn primary" {{ 'disabled' if not model_ready }}>Upload &amp; Score</button>
+      </form>
+
+      <div id="batch-summary" class="batch-summary hidden"></div>
+      <div class="table-wrap">
+        <table class="votes-table" id="batch-table">
+          <thead><tr><th>#</th><th>Verdict</th><th>Final Score</th><th>Supervised</th><th>Anomaly</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="batch-truncated-note" class="hint hidden"></p>
+      <div id="batch-error" class="result-error hidden"></div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer">
+  AIShield — Random Forest + XGBoost + SVM + Neural Network + Isolation Forest, fused into one verdict.
+</footer>
+
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
