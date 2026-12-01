@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AIShield — Create Account</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+</head>
+<body class="login-body">
+
+<div class="login-container">
+  <div class="card login-card">
+    <div class="login-header">
+      <span class="shield-icon">🛡️</span>
+      <h1>Create Account</h1>
+      <p class="subtitle">Join AIShield Network Intrusion Detection</p>
+    </div>
+
+    <!-- Inline error banner -->
+    <div id="register-error" class="result-error {% if not error %}hidden{% endif %}" role="alert">
+      {{ error or '' }}
+    </div>
+
+    <form id="register-form" method="POST" action="{{ url_for('register') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="field login-field">
+        <label for="username">Username</label>
+        <input 
+          type="text" 
+          id="username" 
+          name="username" 
+          placeholder="Choose a username (3-30 chars)" 
+          required 
+          autocomplete="username" 
+          autofocus
+          minlength="3"
+          maxlength="30"
+          value="{{ username or '' }}"
+        >
+      </div>
+
+      <div class="field login-field">
+        <label for="password">Password</label>
+        <div class="password-input-wrap">
+          <input 
+            type="password" 
+            id="password" 
+            name="password" 
+            placeholder="At least 6 characters" 
+            required 
+            autocomplete="new-password"
+            minlength="6"
+          >
+          <button 
+            type="button" 
+            id="toggle-password" 
+            class="password-toggle-btn" 
+            aria-label="Toggle password visibility"
+            title="Show/Hide password"
+          >
+            <span id="toggle-icon">👁️</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="field login-field">
+        <label for="confirm_password">Confirm Password</label>
+        <div class="password-input-wrap">
+          <input 
+            type="password" 
+            id="confirm_password" 
+            name="confirm_password" 
+            placeholder="Re-enter password" 
+            required 
+            autocomplete="new-password"
+            minlength="6"
+          >
+          <button 
+            type="button" 
+            id="toggle-confirm-password" 
+            class="password-toggle-btn" 
+            aria-label="Toggle confirm password visibility"
+            title="Show/Hide password"
+          >
+            <span id="toggle-confirm-icon">👁️</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="login-actions">
+        <button type="submit" id="register-btn" class="btn primary login-btn">
+          <span id="btn-text">Create Account</span>
+          <span id="btn-spinner" class="spinner hidden"></span>
+        </button>
+      </div>
+    </form>
+
+    <div class="auth-switch-link" style="text-align: center; margin-top: 20px; font-size: 13px; color: var(--muted);">
+      Already have an account? <a href="{{ url_for('login') }}" style="color: var(--accent); text-decoration: none; font-weight: 600;">Sign In</a>
+    </div>
+
+    <div class="login-footer-hint">
+      Defensive ML-Powered Security Operations Dashboard
+    </div>
+  </div>
+</div>
+
+<script>
+  // Show/Hide password toggle
+  function setupToggle(btnId, inputId, iconId) {
+    const btn = document.getElementById(btnId);
+    const input = document.getElementById(inputId);
+    const icon = document.getElementById(iconId);
+
+    if (btn && input) {
+      btn.addEventListener("click", () => {
+        const isPassword = input.getAttribute("type") === "password";
+        input.setAttribute("type", isPassword ? "text" : "password");
+        if (icon) icon.textContent = isPassword ? "🙈" : "👁️";
+      });
+    }
+  }
+
+  setupToggle("toggle-password", "password", "toggle-icon");
+  setupToggle("toggle-confirm-password", "confirm_password", "toggle-confirm-icon");
+
+  // Client validation & loading state
+  const form = document.getElementById("register-form");
+  const btn = document.getElementById("register-btn");
+  const btnText = document.getElementById("btn-text");
+  const btnSpinner = document.getElementById("btn-spinner");
+  const errorBox = document.getElementById("register-error");
+
+  if (form && btn) {
+    form.addEventListener("submit", (e) => {
+      const pass = document.getElementById("password").value;
+      const confirm = document.getElementById("confirm_password").value;
+
+      if (pass !== confirm) {
+        e.preventDefault();
+        errorBox.textContent = "Passwords do not match.";
+        errorBox.classList.remove("hidden");
+        return;
+      }
+
+      btn.disabled = true;
+      btn.classList.add("loading");
+      btnText.textContent = "Creating Account…";
+      btnSpinner.classList.remove("hidden");
+    });
+  }
+</script>
+
+</body>
+</html>

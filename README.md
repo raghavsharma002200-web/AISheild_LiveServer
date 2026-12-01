@@ -45,25 +45,76 @@ AIShield/
 > Python's `joblib`/pickle serialization, not a style choice. Keeping one shared module avoids
 > duplicating hundreds of lines of preprocessing/model code between the two scripts.
 
+## 🔐 Environment Variables & Security Configuration
+
+AIShield enforces authentication across all dashboard routes and APIs. Before launching the server for the first time, configure the administrator credentials and security secret key:
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `ADMIN_USERNAME` | **Yes (1st run)** | — | Username for initial administrator account provisioning. |
+| `ADMIN_PASSWORD` | **Yes (1st run)** | — | Secure password for administrator account (stored hashed). |
+| `SECRET_KEY` | Recommended | Random ephemeral | Cryptographic key used to sign session cookies. |
+| `AISHIELD_DEBUG` | Optional | `false` | Set to `true` to enable Flask debug mode (off by default). |
+| `AISHIELD_DB_PATH`| Optional | `aishield.db` | File path to SQLite database for users and alert audits. |
+| `PORT` | Optional | `8080` | Port for Flask web server. |
+
+### First-Time Login Steps
+
+1. **Set Environment Variables**:
+
+   - **Windows PowerShell**:
+     ```powershell
+     $env:ADMIN_USERNAME="admin"
+     $env:ADMIN_PASSWORD="YourStrongPassword123!"
+     $env:SECRET_KEY="generate-a-strong-32-byte-hex-string"
+     ```
+
+   - **Linux / macOS / Bash**:
+     ```bash
+     export ADMIN_USERNAME="admin"
+     export ADMIN_PASSWORD="YourStrongPassword123!"
+     export SECRET_KEY="generate-a-strong-32-byte-hex-string"
+     ```
+
+   - **Replit**:
+     Go to **Tools → Secrets** and add `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `SECRET_KEY`.
+
+2. **Start AIShield**:
+   ```bash
+   python app.py
+   ```
+   On first startup, AIShield automatically provisions the administrator account in SQLite (`aishield.db`) using cryptographic password hashing (`werkzeug.security`).
+
+3. **Log In to Dashboard**:
+   - Navigate to `http://127.0.0.1:8080/login`
+   - Enter your `ADMIN_USERNAME` and `ADMIN_PASSWORD`
+   - Once authenticated, you will be redirected to the secure operations dashboard.
+
+---
+
+## 🛡️ Security Architecture & Protections
+
+- **Mandatory Authentication**: No unauthenticated user can view the dashboard or call any prediction/training APIs. Unauthenticated page requests redirect to `/login?next=...` (with local URL validation preventing open-redirect attacks). Unauthenticated API requests return `401 Unauthorized` JSON.
+- **Role-Based Authorization**: Model retraining (`/api/train`) and clearing alert audit history (`/api/alerts/clear`) are restricted strictly to `admin` accounts (non-admin accounts receive `403 Forbidden`).
+- **Cryptographic Password Storage**: Passwords are never stored in plain text. Hashed with Werkzeug using standard one-way derivation (`scrypt` / `pbkdf2:sha256`).
+- **Login Rate Limiting**: Client IPs are locked out for 5 minutes after 5 failed authentication attempts within a 5-minute window. A uniform error message (`Invalid username or password`) is always returned to prevent username enumeration.
+- **CSRF Defense**: Session-bound cryptographic CSRF tokens are enforced on all mutating HTTP requests (`POST`, `PUT`, `DELETE`). The token is embedded in forms and attached via `X-CSRFToken` in asynchronous `fetch()` calls.
+- **Session Expiration**: Secure cookie flags (`HttpOnly=True`, `SameSite=Lax`) with an automated **30-minute inactivity timeout**.
+- **Safe Public Health Check**: `/health` remains publicly accessible for uptime monitors and load balancers, returning only high-level status (`status` and `model_trained`) without exposing credentials or internal state.
+
+---
+
 ## 🚀 Run on Replit
 
 1. Create a new Replit and import/upload this project (or paste in the files).
-2. Click **Run**. `run.sh` installs `requirements.txt` and starts `app.py` on
+2. Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` under **Secrets**.
+3. Click **Run**. `run.sh` installs `requirements.txt` and starts `app.py` on
    `0.0.0.0:$PORT` (mapped to port 8080 → 80 in `.replit`), so the webview opens
    automatically once it boots.
-3. No model exists yet on a fresh Repl, so the dashboard shows an amber
-   **"No trained model yet"** badge with an **⚡ Train Now** button — click it.
-   It trains the full hybrid ensemble on an 8,000-row synthetic dataset
-   (~15-30s on a typical Repl) directly from the browser, no Shell needed.
-4. Once training finishes the page reloads and you can use both the
-   **Single Record** form and **Batch CSV Upload** tabs right in the webview.
+4. Log in at `/login` with your configured credentials.
+5. If no model exists yet, click **⚡ Train Now** in the top bar (admin only) to train the hybrid ensemble directly from the browser.
 
-Prefer the Shell instead? `python train_model.py` works exactly the same way and
-lets you pass a bigger `--n-samples` or point at a real dataset (see below).
-
-To publish it as a standing Replit **Deployment** (rather than just the
-dev webview), use Replit's Deploy button — `.replit`'s `[deployment]` section
-already runs it via `gunicorn` instead of Flask's dev server.
+---
 
 ## Quick Start (local / any host)
 
@@ -75,10 +126,10 @@ python train_model.py
 
 # 2. Launch the web dashboard:
 python app.py
-# -> open http://127.0.0.1:8080  (or whichever $PORT is set)
+# -> open http://127.0.0.1:8080/login
 
-# 3. (Optional) Score a CSV from the command line instead of the browser:
-python predict.py --input dataset/some_traffic.csv --output results.csv
+# 3. (Optional) Run the automated security and monitoring test suite:
+python -m pytest tests/ -v
 ```
 
 ## Using the Dashboard
@@ -90,33 +141,35 @@ python predict.py --input dataset/some_traffic.csv --output results.csv
   breakdown, and each individual model's vote.
 - **Batch (CSV Upload) tab**: upload a CSV with the same raw feature columns (a `label`
   column, if present, is ignored) to score many records at once.
+- **Server Log Analyzer tab**: upload web server access logs (`.log`, `.txt`, `.csv`) from
+  Nginx, Apache, or reverse proxies on your own servers. Detects live directory scanning,
+  `.env`/`.git` probing, SQL injection patterns, and traffic bursts with defensive mitigation guidance.
+- **Alert History & Feed tab**: persistent audit log of all detected intrusion attempts.
+  Filter by severity (Critical, High, Medium, Low) or attack category (DoS, Probe, R2L, U2R),
+  view visual distribution charts, and export incidents as JSON reports.
+- **Website Traffic tab**: defensive HTTP/TLS/header analysis for public websites.
 
-## Using Real Datasets
+---
 
-By default AIShield trains on a synthetic, NSL-KDD-shaped dataset (built automatically the
-first time you run `train_model.py`, or on demand with `python train_model.py --dataset synthetic`)
-so you can try the whole system with zero setup. To use a real dataset instead, drop the files
-into `dataset/` and tell `train_model.py` which one to prefer:
+## API Endpoints
 
-| Dataset | Files expected in `dataset/` | Command |
-|---|---|---|
-| **NSL-KDD** | `KDDTrain+.txt`, `KDDTest+.txt` | `python train_model.py --dataset nsl_kdd` |
-| **UNSW-NB15** | `UNSW_NB15_training-set.csv`, `UNSW_NB15_testing-set.csv` | `python train_model.py --dataset unsw_nb15` |
-| **CIC-IDS2017 / CSE-CIC-IDS2018** | any `*.csv` with a `Label` column | `python train_model.py --dataset cic_ids` |
+All endpoints except `/health` and `/login` require active session authentication.
 
-After training on a new dataset, restart `app.py` (or just re-run `train_model.py` — the app
-reads fresh model files from `models/` on each server restart).
-
-## API Endpoints (used internally by the dashboard, but usable directly too)
-
-| Method | Route | Body | Response |
-|---|---|---|---|
-| `GET`  | `/` | — | HTML dashboard |
-| `GET`  | `/health` | — | `{"status": "ok", "model_trained": true/false}` |
-| `POST` | `/predict` | JSON: `{"duration": 0, "protocol_type": "tcp", ...}` | JSON verdict + scores |
-| `POST` | `/predict_csv` | multipart form, field `file` = CSV | JSON summary + row-level predictions |
-| `GET`  | `/sample/<kind>` | — (`kind` ∈ normal/dos/probe/r2l/u2r) | JSON of a sample record |
-| `POST` | `/api/train` | JSON: `{"n_samples": 8000}` (optional) | Trains a starter model synchronously; returns hold-out metrics |
+| Method | Route | Auth / Role | Body / Param | Response |
+|---|---|---|---|---|
+| `GET`  | `/login` | Public | `?next=<url>` | HTML login page |
+| `POST` | `/login` | Public (Rate-Limited) | Form: `username`, `password`, `csrf_token` | 302 Redirect to dashboard / next URL |
+| `POST` | `/logout` | Authenticated | `csrf_token` | 302 Redirect to `/login` |
+| `GET`  | `/` | Authenticated | — | HTML security dashboard |
+| `GET`  | `/health` | Public | — | `{"status": "ok", "model_trained": true/false}` |
+| `POST` | `/predict` | Authenticated | JSON: `{"duration": 0, "protocol_type": "tcp", ...}` | JSON verdict + scores |
+| `POST` | `/predict_csv` | Authenticated | Multipart form: `file` = CSV | JSON summary + row-level predictions |
+| `GET`  | `/sample/<kind>` | Authenticated | — (`kind` ∈ normal/dos/probe/r2l/u2r) | JSON sample record |
+| `POST` | `/api/train` | **Admin Only** | JSON: `{"n_samples": 8000}` | Trains hybrid ensemble; returns hold-out metrics |
+| `POST` | `/api/analyze-server-log`| Authenticated | Multipart form: `file` = Log file | JSON server log threat analytics |
+| `GET`  | `/api/alerts` | Authenticated | `?limit=100&category=&severity=` | JSON persistent alert history |
+| `POST` | `/api/alerts/clear` | **Admin Only** | `csrf_token` | JSON confirmation of alert purge |
+| `POST` | `/api/website-analyze` | Authenticated | JSON: `{"url": "https://example.com"}` | Defensive HTTP/TLS/header analysis |
 
 Example with `curl`:
 ```bash

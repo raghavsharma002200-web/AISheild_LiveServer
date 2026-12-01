@@ -14,3 +14,7 @@ dataset/*.txt
 
 .replit_state/
 *.log
+.env
+*.db
+.pytest_cache/
+

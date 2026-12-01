@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AIShield — Hybrid ML Network Intrusion Detection</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<meta name="csrf-token" content="{{ csrf_token() }}">
 </head>
 <body>
 
@@ -24,18 +25,60 @@
         ● No trained model yet
       {% endif %}
     </div>
-    {% if not model_ready %}
+    {% if not model_ready and current_user.role == 'admin' %}
     <button id="train-now-btn" class="btn primary small">⚡ Train Now</button>
     {% endif %}
+
+    <div class="user-area">
+      <div class="user-badge" title="Logged in as {{ current_user.username }}">
+        <span class="user-icon">👤</span>
+        <strong id="current-username">{{ current_user.username }}</strong>
+        {% if current_user.role == 'admin' %}
+          <span class="role-tag">Admin</span>
+        {% endif %}
+      </div>
+      <form method="POST" action="{{ url_for('logout') }}" class="logout-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn small secondary" id="logout-btn">Log Out</button>
+      </form>
+    </div>
   </div>
 </header>
 <div id="train-banner" class="train-banner hidden"></div>
 
 <main class="container">
 
+  <!-- ============================= TELEMETRY BAR ============================= -->
+  <section class="telemetry-bar">
+    <div class="telemetry-card">
+      <span class="telemetry-label">Security Posture</span>
+      <strong class="telemetry-value good" id="telemetry-posture">🛡️ ACTIVE DEFENSE</strong>
+      <span class="telemetry-sub">Hybrid Ensemble Online</span>
+    </div>
+    <div class="telemetry-card">
+      <span class="telemetry-label">Recorded Alerts</span>
+      <strong class="telemetry-value" id="telemetry-total-alerts">{{ alert_stats.total_alerts }}</strong>
+      <span class="telemetry-sub">Persistent incident audit</span>
+    </div>
+    <div class="telemetry-card">
+      <span class="telemetry-label">Critical Incidents</span>
+      <strong class="telemetry-value {% if (alert_stats.by_severity.get('CRITICAL', 0) > 0) %}bad{% else %}good{% endif %}" id="telemetry-critical-alerts">
+        {{ alert_stats.by_severity.get('CRITICAL', 0) }}
+      </strong>
+      <span class="telemetry-sub">Exploit &amp; RCE probes</span>
+    </div>
+    <div class="telemetry-card">
+      <span class="telemetry-label">Anomaly Detector</span>
+      <strong class="telemetry-value" id="telemetry-anomaly-status">Isolation Forest</strong>
+      <span class="telemetry-sub">Unsupervised outlier check</span>
+    </div>
+  </section>
+
   <nav class="tabs">
     <button class="tab-btn active" data-tab="single">🔎 Single Record</button>
     <button class="tab-btn" data-tab="batch">📄 Batch (CSV Upload)</button>
+    <button class="tab-btn" data-tab="logs">📋 Server Log Analyzer</button>
+    <button class="tab-btn" data-tab="alerts">🔔 Alert History &amp; Feed</button>
     <button class="tab-btn" data-tab="website">🌐 Website Traffic</button>
   </nav>
 
@@ -210,6 +253,173 @@
       </div>
       <p id="batch-truncated-note" class="hint hidden"></p>
       <div id="batch-error" class="result-error hidden"></div>
+    </div>
+  </section>
+
+  <!-- ============================= SERVER LOG ANALYZER TAB ============================= -->
+  <section id="tab-logs" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2>📋 Server Traffic Log File Analyzer</h2>
+          <p class="hint">
+            Upload web server access logs (Nginx, Apache Combined format, reverse proxy, or CSV) from your own servers to uncover live scanning, brute-force attempts, directory traversal, and traffic spikes.
+          </p>
+        </div>
+      </div>
+
+      <form id="log-form" class="log-upload-form">
+        <input type="file" id="log-file" name="file" accept=".log,.txt,.csv" required>
+        <button type="submit" class="btn primary" id="log-analyze-btn">🚀 Ingest &amp; Analyze Server Log</button>
+      </form>
+
+      <div id="log-error" class="result-error hidden"></div>
+
+      <div id="log-results" class="log-results hidden">
+        <!-- Metric Grid -->
+        <div class="website-metric-grid" style="margin-top: 18px;">
+          <div class="metric-card"><span>Total Lines Read</span><strong id="log-metric-lines">—</strong></div>
+          <div class="metric-card"><span>Valid HTTP Requests</span><strong id="log-metric-requests">—</strong></div>
+          <div class="metric-card"><span>Unique Client IPs</span><strong id="log-metric-ips">—</strong></div>
+          <div class="metric-card"><span>Detected Threat IPs</span><strong id="log-metric-threats" class="n-attack">—</strong></div>
+        </div>
+
+        <!-- Recommendations Banner -->
+        <div class="metric-card security-card" style="margin-top: 14px;">
+          <h3>🛡️ Automated Defensive Recommendations</h3>
+          <ul id="log-recommendations" class="observation-list"></ul>
+        </div>
+
+        <!-- Top Offending IPs Table -->
+        <div style="margin-top: 20px;">
+          <h3>🚨 Top Threat Client IPs &amp; Behavior</h3>
+          <div class="table-wrap">
+            <table class="votes-table" id="log-ips-table">
+              <thead>
+                <tr>
+                  <th>Client IP</th>
+                  <th>Requests</th>
+                  <th>4xx Errors</th>
+                  <th>Threat Level</th>
+                  <th>Triggering Signatures / Behaviors</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Detected Security Incidents Table -->
+        <div style="margin-top: 20px;">
+          <h3>⚠️ Detected Incident Audit Log</h3>
+          <div class="table-wrap">
+            <table class="votes-table" id="log-incidents-table">
+              <thead>
+                <tr>
+                  <th>Line</th>
+                  <th>Timestamp</th>
+                  <th>Client IP</th>
+                  <th>Method &amp; URI</th>
+                  <th>Status</th>
+                  <th>Category</th>
+                  <th>Severity</th>
+                  <th>Description</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Top Targeted Endpoints -->
+        <div style="margin-top: 20px;">
+          <h3>🌐 Most Frequently Requested Endpoints</h3>
+          <div class="table-wrap">
+            <table class="votes-table" id="log-paths-table">
+              <thead>
+                <tr>
+                  <th>Requested Path</th>
+                  <th>Request Count</th>
+                  <th>Status Codes</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= ALERT HISTORY & INCIDENT FEED ============================= -->
+  <section id="tab-alerts" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2>🔔 Persistent Alert History &amp; Threat Feed</h2>
+          <p class="hint">
+            Audited security events and anomaly detections recorded across real-time inspection, batch CSV scoring, and server log ingestion.
+          </p>
+        </div>
+        <div class="alert-actions" style="display: flex; gap: 8px;">
+          <button type="button" class="btn small secondary" id="export-alerts-btn">📥 Export JSON</button>
+          {% if current_user.role == 'admin' %}
+          <button type="button" class="btn small secondary" id="clear-alerts-btn" style="color: var(--red); border-color: rgba(255,77,94,.4);">🗑️ Clear History</button>
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Live Category & Severity Distribution Chart -->
+      <div class="metric-card" style="margin-bottom: 18px;">
+        <h3>📊 Threat Distribution Breakdown</h3>
+        <div id="alert-chart-container" class="alert-chart-container">
+          <div class="chart-bars" id="chart-bars">
+            <!-- Bars rendered via JavaScript -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Filter Controls -->
+      <div class="alert-filters" style="display: flex; flex-wrap: wrap; gap: 16px; margin: 14px 0;">
+        <div class="filter-group" style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
+          <span style="color: var(--muted);">Severity:</span>
+          <button type="button" class="chip active" data-filter-sev="all">All</button>
+          <button type="button" class="chip" data-filter-sev="CRITICAL">Critical</button>
+          <button type="button" class="chip" data-filter-sev="HIGH">High</button>
+          <button type="button" class="chip" data-filter-sev="MEDIUM">Medium</button>
+        </div>
+        <div class="filter-group" style="display: flex; align-items: center; gap: 6px; font-size: 13px;">
+          <span style="color: var(--muted);">Category:</span>
+          <button type="button" class="chip active" data-filter-cat="all">All</button>
+          <button type="button" class="chip dos" data-filter-cat="dos">DoS</button>
+          <button type="button" class="chip probe" data-filter-cat="probe">Probe</button>
+          <button type="button" class="chip r2l" data-filter-cat="r2l">R2L</button>
+          <button type="button" class="chip u2r" data-filter-cat="u2r">U2R</button>
+        </div>
+      </div>
+
+      <div id="alerts-loading" class="result-empty hidden">Loading recent security alerts…</div>
+      <div id="alerts-empty" class="result-empty {% if alert_stats.total_alerts > 0 %}hidden{% endif %}">
+        No security alerts recorded yet. Incidents will appear here when suspicious network traffic or server attacks are detected.
+      </div>
+
+      <div class="table-wrap" id="alerts-table-wrap">
+        <table class="votes-table" id="alerts-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Timestamp</th>
+              <th>Source</th>
+              <th>Origin IP</th>
+              <th>Category</th>
+              <th>Severity</th>
+              <th>Confidence</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="alerts-tbody"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 

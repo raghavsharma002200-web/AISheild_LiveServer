@@ -8,7 +8,9 @@ joblib>=1.3
 # Optional but recommended for the full "hybrid" power described in the project:
 xgboost>=1.7
 
-# Optional: production WSGI server (don't use Flask's dev server in production)
+# Testing framework
+pytest>=7.0
+
 gunicorn>=21.2
 
 requests>=2.31

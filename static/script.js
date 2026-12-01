@@ -2,13 +2,36 @@
 // AIShield dashboard client logic
 // ============================================================
 
+function getCsrfToken() {
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  return meta ? meta.getAttribute("content") : "";
+}
+
+const esc = (value) => String(value ?? "—").replace(/[&<>'"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;","\"":"&quot;"}[c]));
+
+function handleAuthError(res) {
+  if (res.status === 401) {
+    alert("Your session has expired. Redirecting to login…");
+    window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname);
+    return true;
+  }
+  return false;
+}
+
 // --- Tab switching ------------------------------------------------
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    const panelId = `tab-${btn.dataset.tab}`;
+    const panel = document.getElementById(panelId);
+    if (panel) panel.classList.add("active");
+
+    // Automatically fetch alerts when user clicks the alerts tab
+    if (btn.dataset.tab === "alerts") {
+      loadAlerts();
+    }
   });
 });
 
@@ -26,9 +49,13 @@ if (trainBtn) {
     try {
       const res = await fetch("/api/train", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": getCsrfToken(),
+        },
         body: JSON.stringify({ n_samples: 8000 }),
       });
+      if (handleAuthError(res)) return;
       const data = await res.json();
 
       if (!res.ok || data.error) {
@@ -61,6 +88,7 @@ document.querySelectorAll(".chip[data-sample]").forEach((btn) => {
     const kind = btn.dataset.sample;
     try {
       const res = await fetch(`/sample/${kind}`);
+      if (handleAuthError(res)) return;
       const data = await res.json();
       if (data.error) {
         alert(data.error);
@@ -130,9 +158,13 @@ if (predictForm) {
     try {
       const res = await fetch("/predict", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": getCsrfToken(),
+        },
         body: JSON.stringify(payload),
       });
+      if (handleAuthError(res)) return;
       const data = await res.json();
       if (!res.ok || data.error) {
         resultEmpty.classList.add("hidden");
@@ -172,7 +204,14 @@ if (csvForm) {
     batchTableBody.innerHTML = "";
 
     try {
-      const res = await fetch("/predict_csv", { method: "POST", body: formData });
+      const res = await fetch("/predict_csv", {
+        method: "POST",
+        headers: {
+          "X-CSRFToken": getCsrfToken(),
+        },
+        body: formData,
+      });
+      if (handleAuthError(res)) return;
       const data = await res.json();
       if (!res.ok || data.error) {
         batchError.classList.remove("hidden");
@@ -234,9 +273,13 @@ if (websiteForm) {
     try {
       const res = await fetch("/api/website-analyze", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": getCsrfToken(),
+        },
         body: JSON.stringify({ url: input.value })
       });
+      if (handleAuthError(res)) return;
       const data = await res.json();
       if (!res.ok || data.error) {
         error.classList.remove("hidden");
@@ -291,3 +334,282 @@ if (websiteForm) {
     }
   });
 }
+
+
+// ============================================================
+// Server Traffic Log Analyzer
+// ============================================================
+const logForm = document.getElementById("log-form");
+const logResults = document.getElementById("log-results");
+const logError = document.getElementById("log-error");
+const logAnalyzeBtn = document.getElementById("log-analyze-btn");
+
+if (logForm) {
+  logForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fileInput = document.getElementById("log-file");
+    if (!fileInput.files.length) return;
+
+    logError.classList.add("hidden");
+    logResults.classList.add("hidden");
+    logAnalyzeBtn.disabled = true;
+    logAnalyzeBtn.textContent = "Ingesting & Analyzing Log…";
+
+    const formData = new FormData();
+    formData.append("file", fileInput.files[0]);
+
+    try {
+      const res = await fetch("/api/analyze-server-log", {
+        method: "POST",
+        headers: { "X-CSRFToken": getCsrfToken() },
+        body: formData,
+      });
+
+      if (handleAuthError(res)) return;
+      const data = await res.json();
+
+      if (!res.ok || data.error) {
+        logError.classList.remove("hidden");
+        logError.textContent = data.error || "Log analysis failed.";
+        return;
+      }
+
+      // Populate Metric Cards
+      document.getElementById("log-metric-lines").textContent = data.total_lines.toLocaleString();
+      document.getElementById("log-metric-requests").textContent = data.parsed_requests.toLocaleString();
+      document.getElementById("log-metric-ips").textContent = data.unique_ips.toLocaleString();
+      document.getElementById("log-metric-threats").textContent = data.threat_ips_count.toLocaleString();
+
+      // Populate Recommendations
+      const recList = document.getElementById("log-recommendations");
+      recList.innerHTML = (data.recommendations || []).map(r => `<li>${esc(r)}</li>`).join("");
+
+      // Populate Top Threat IPs Table
+      const ipsTbody = document.querySelector("#log-ips-table tbody");
+      ipsTbody.innerHTML = "";
+      (data.ip_threat_summary || []).forEach(item => {
+        const tr = document.createElement("tr");
+        const sevClass = item.threat_level.toLowerCase();
+        tr.innerHTML = `
+          <td><strong>${esc(item.ip)}</strong></td>
+          <td>${item.requests}</td>
+          <td>${item.errors_4xx}</td>
+          <td><span class="badge-severity badge-${sevClass}">${item.threat_level}</span></td>
+          <td>${item.reasons.length ? item.reasons.map(r => `<span class="chip" style="font-size: 11px; padding: 2px 6px;">${esc(r)}</span>`).join(" ") : "Normal baseline traffic"}</td>
+        `;
+        ipsTbody.appendChild(tr);
+      });
+
+      // Populate Detected Incidents Table
+      const incTbody = document.querySelector("#log-incidents-table tbody");
+      incTbody.innerHTML = "";
+      if (data.incidents && data.incidents.length) {
+        data.incidents.forEach(inc => {
+          const tr = document.createElement("tr");
+          const sevClass = (inc.severity || "medium").toLowerCase();
+          tr.innerHTML = `
+            <td>#${inc.line_number}</td>
+            <td style="color: var(--muted); font-size: 11px;">${esc(inc.timestamp)}</td>
+            <td><code>${esc(inc.ip)}</code></td>
+            <td style="max-width: 260px; overflow-wrap: anywhere;"><strong>${esc(inc.method)}</strong> ${esc(inc.path)}</td>
+            <td>${inc.status}</td>
+            <td><span class="chip ${inc.attack_category.toLowerCase()}">${inc.attack_category.toUpperCase()}</span></td>
+            <td><span class="badge-severity badge-${sevClass}">${inc.severity}</span></td>
+            <td>${esc(inc.description)}</td>
+          `;
+          incTbody.appendChild(tr);
+        });
+      } else {
+        incTbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--muted); padding: 18px;">No critical intrusion signatures flagged in this log sample.</td></tr>`;
+      }
+
+      // Populate Top Paths Table
+      const pathsTbody = document.querySelector("#log-paths-table tbody");
+      pathsTbody.innerHTML = "";
+      (data.top_paths || []).forEach(item => {
+        const tr = document.createElement("tr");
+        const statusStr = Object.entries(item.status_summary || {}).map(([s, c]) => `${s}: ${c}`).join(", ");
+        tr.innerHTML = `
+          <td><code>${esc(item.path)}</code></td>
+          <td><strong>${item.count}</strong></td>
+          <td style="color: var(--muted);">${statusStr || "—"}</td>
+        `;
+        pathsTbody.appendChild(tr);
+      });
+
+      logResults.classList.remove("hidden");
+
+      // Refresh alert history in background
+      loadAlerts();
+    } catch (err) {
+      console.error(err);
+      logError.classList.remove("hidden");
+      logError.textContent = "Network error while uploading server log.";
+    } finally {
+      logAnalyzeBtn.disabled = false;
+      logAnalyzeBtn.textContent = "🚀 Ingest & Analyze Server Log";
+    }
+  });
+}
+
+
+// ============================================================
+// Alert History & Threat Feed
+// ============================================================
+let activeSeverityFilter = "all";
+let activeCategoryFilter = "all";
+let cachedAlerts = [];
+
+async function loadAlerts(category = activeCategoryFilter, severity = activeSeverityFilter) {
+  const loading = document.getElementById("alerts-loading");
+  const empty = document.getElementById("alerts-empty");
+  const tbody = document.getElementById("alerts-tbody");
+  if (!tbody) return;
+
+  if (loading) loading.classList.remove("hidden");
+
+  try {
+    const params = new URLSearchParams({ limit: 100 });
+    if (category && category !== "all") params.append("category", category);
+    if (severity && severity !== "all") params.append("severity", severity);
+
+    const res = await fetch(`/api/alerts?${params.toString()}`);
+    if (handleAuthError(res)) return;
+    const data = await res.json();
+
+    cachedAlerts = data.alerts || [];
+
+    // Update Telemetry Header
+    if (data.stats) {
+      const totalEl = document.getElementById("telemetry-total-alerts");
+      const critEl = document.getElementById("telemetry-critical-alerts");
+      if (totalEl) totalEl.textContent = Number(data.stats.total_alerts || 0).toLocaleString();
+      if (critEl) {
+        const critCount = data.stats.by_severity?.CRITICAL || 0;
+        critEl.textContent = critCount;
+        critEl.className = `telemetry-value ${critCount > 0 ? "bad" : "good"}`;
+      }
+      renderCategoryChart(data.stats.by_category || {}, data.stats.total_alerts || 0);
+    }
+
+    tbody.innerHTML = "";
+    if (!cachedAlerts.length) {
+      if (empty) empty.classList.remove("hidden");
+    } else {
+      if (empty) empty.classList.add("hidden");
+      cachedAlerts.forEach(alert => {
+        const tr = document.createElement("tr");
+        const sevClass = (alert.severity || "medium").toLowerCase();
+        const catClass = (alert.attack_category || "dos").toLowerCase();
+        tr.innerHTML = `
+          <td>#${alert.id}</td>
+          <td style="color: var(--muted); font-size: 11px;">${esc(alert.timestamp)}</td>
+          <td><span style="color: var(--muted);">${esc(alert.source)}</span></td>
+          <td><code>${esc(alert.client_ip || "N/A")}</code></td>
+          <td><span class="chip ${catClass}">${esc(alert.attack_category.toUpperCase())}</span></td>
+          <td><span class="badge-severity badge-${sevClass}">${esc(alert.severity)}</span></td>
+          <td><strong>${Math.round(alert.score * 100)}%</strong></td>
+          <td style="color: #cbd5e1; font-size: 12px;">${esc(alert.details || "—")}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+  } catch (err) {
+    console.error("Failed to load alerts:", err);
+  } finally {
+    if (loading) loading.classList.add("hidden");
+  }
+}
+
+function renderCategoryChart(byCategory, total) {
+  const container = document.getElementById("chart-bars");
+  if (!container) return;
+
+  const categories = Object.keys(byCategory);
+  if (!categories.length || total === 0) {
+    container.innerHTML = `<div class="hint">No attack patterns recorded yet to chart.</div>`;
+    return;
+  }
+
+  container.innerHTML = categories.map(cat => {
+    const count = byCategory[cat];
+    const pctVal = Math.round((count / total) * 100);
+    const catClass = cat.toLowerCase();
+    return `
+      <div class="chart-bar-row">
+        <span class="category-name">${esc(cat)}</span>
+        <div class="chart-bar-track">
+          <div class="chart-bar-fill ${catClass}" style="width: ${pctVal}%"></div>
+        </div>
+        <span class="category-val">${count} (${pctVal}%)</span>
+      </div>
+    `;
+  }).join("");
+}
+
+// Severity Filter Chips
+document.querySelectorAll("button[data-filter-sev]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("button[data-filter-sev]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    activeSeverityFilter = btn.dataset.filterSev;
+    loadAlerts(activeCategoryFilter, activeSeverityFilter);
+  });
+});
+
+// Category Filter Chips
+document.querySelectorAll("button[data-filter-cat]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("button[data-filter-cat]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    activeCategoryFilter = btn.dataset.filterCat;
+    loadAlerts(activeCategoryFilter, activeSeverityFilter);
+  });
+});
+
+// Export JSON button
+const exportBtn = document.getElementById("export-alerts-btn");
+if (exportBtn) {
+  exportBtn.addEventListener("click", () => {
+    if (!cachedAlerts.length) {
+      alert("No alert records available to export.");
+      return;
+    }
+    const blob = new Blob([JSON.stringify(cachedAlerts, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `aishield_security_incidents_${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+}
+
+// Clear History button (Admin only)
+const clearBtn = document.getElementById("clear-alerts-btn");
+if (clearBtn) {
+  clearBtn.addEventListener("click", async () => {
+    if (!confirm("Are you sure you want to permanently clear all persistent security alerts?")) return;
+
+    clearBtn.disabled = true;
+    try {
+      const res = await fetch("/api/alerts/clear", {
+        method: "POST",
+        headers: { "X-CSRFToken": getCsrfToken() },
+      });
+      if (handleAuthError(res)) return;
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        alert(data.error || "Failed to clear alerts.");
+        return;
+      }
+      loadAlerts();
+    } catch (err) {
+      console.error(err);
+      alert("Network error while clearing alerts.");
+    } finally {
+      clearBtn.disabled = false;
+    }
+  });
+}
+

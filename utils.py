@@ -23,6 +23,12 @@ HYBRID DESIGN
 ------------------------------------------------------------------------
 """
 import os
+import sys
+import types
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
 import glob
 import numpy as np
 import pandas as pd

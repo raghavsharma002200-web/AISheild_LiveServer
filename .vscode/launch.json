@@ -1,0 +1,35 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "AIShield: Run Web App",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/app.py",
+      "console": "integratedTerminal",
+      "env": {
+        "ADMIN_USERNAME": "admin",
+        "ADMIN_PASSWORD": "AdminPassword123!",
+        "SECRET_KEY": "aishield-production-grade-secret-key-32b",
+        "AISHIELD_DEBUG": "false",
+        "PORT": "8080"
+      }
+    },
+    {
+      "name": "AIShield: Run Pytest Tests",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/",
+        "-v"
+      ],
+      "console": "integratedTerminal",
+      "env": {
+        "ADMIN_USERNAME": "admin",
+        "ADMIN_PASSWORD": "AdminPassword123!",
+        "SECRET_KEY": "test-secret-key-for-pytest-execution"
+      }
+    }
+  ]
+}

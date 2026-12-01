@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AIShield — Login</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+</head>
+<body class="login-body">
+
+<div class="login-container">
+  <div class="card login-card">
+    <div class="login-header">
+      <span class="shield-icon">🛡️</span>
+      <h1>AIShield</h1>
+      <p class="subtitle">Secure Network Intrusion Detection System</p>
+    </div>
+
+    <!-- Inline error banner -->
+    <div id="login-error" class="result-error {% if not error %}hidden{% endif %}" role="alert">
+      {{ error or '' }}
+    </div>
+
+    <form id="login-form" method="POST" action="{{ url_for('login', next=request.args.get('next')) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="field login-field">
+        <label for="username">Username</label>
+        <input 
+          type="text" 
+          id="username" 
+          name="username" 
+          placeholder="Enter username" 
+          required 
+          autocomplete="username" 
+          autofocus
+          value="{{ username or '' }}"
+        >
+      </div>
+
+      <div class="field login-field">
+        <label for="password">Password</label>
+        <div class="password-input-wrap">
+          <input 
+            type="password" 
+            id="password" 
+            name="password" 
+            placeholder="Enter password" 
+            required 
+            autocomplete="current-password"
+          >
+          <button 
+            type="button" 
+            id="toggle-password" 
+            class="password-toggle-btn" 
+            aria-label="Toggle password visibility"
+            title="Show/Hide password"
+          >
+            <span id="toggle-icon">👁️</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="login-actions">
+        <button type="submit" id="login-btn" class="btn primary login-btn">
+          <span id="btn-text">Sign In</span>
+          <span id="btn-spinner" class="spinner hidden"></span>
+        </button>
+      </div>
+    </form>
+
+    <div class="auth-switch-link" style="text-align: center; margin-top: 20px; font-size: 13px; color: var(--muted);">
+      Don't have an account? <a href="{{ url_for('register') }}" style="color: var(--accent); text-decoration: none; font-weight: 600;">Sign Up</a>
+    </div>
+
+    <div class="login-footer-hint">
+      Defensive ML-Powered Security Operations Dashboard
+    </div>
+  </div>
+</div>
+
+<script>
+  // Show/Hide password toggle
+  const toggleBtn = document.getElementById("toggle-password");
+  const passwordInput = document.getElementById("password");
+  const toggleIcon = document.getElementById("toggle-icon");
+
+  if (toggleBtn && passwordInput) {
+    toggleBtn.addEventListener("click", () => {
+      const isPassword = passwordInput.getAttribute("type") === "password";
+      passwordInput.setAttribute("type", isPassword ? "text" : "password");
+      toggleIcon.textContent = isPassword ? "🙈" : "👁️";
+      toggleBtn.setAttribute("aria-label", isPassword ? "Hide password" : "Show password");
+    });
+  }
+
+  // Button loading state on submit
+  const loginForm = document.getElementById("login-form");
+  const loginBtn = document.getElementById("login-btn");
+  const btnText = document.getElementById("btn-text");
+  const btnSpinner = document.getElementById("btn-spinner");
+
+  if (loginForm && loginBtn) {
+    loginForm.addEventListener("submit", (e) => {
+      loginBtn.disabled = true;
+      loginBtn.classList.add("loading");
+      btnText.textContent = "Signing in…";
+      btnSpinner.classList.remove("hidden");
+    });
+  }
+</script>
+
+</body>
+</html>
