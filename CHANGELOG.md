@@ -4,6 +4,15 @@ All notable changes and architectural upgrades to the AIShield intrusion detecti
 
 ---
 
+## [Google OAuth 2.0 Sign-In & Registration] - Completed
+
+### Added
+- **Google OAuth 2.0 + PKCE Authentication (`/auth/google`, `/auth/google/callback`)**:
+  - Added prominent **"Continue with Google"** button on `templates/login.html` and **"Sign up with Google"** button on `templates/register.html` styled for the dark cybersecurity theme.
+  - Validates OAuth `state` against CSRF attacks, enforces PKCE (`S256` `code_challenge`), requires `email_verified=True` from Google OpenID Connect userinfo, and automatically provisions SQLite user accounts (`google_sub`, `email`, `auth_provider='google'`).
+  - Added environment variables `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, optional `GOOGLE_REDIRECT_URI`, and optional `ADMIN_EMAIL`.
+  - Added automated pytest coverage for Google OAuth flow and state validation (`tests/test_auth.py`).
+
 ## [Task 1: Security & Authentication Hardening] - Completed
 
 ### Added

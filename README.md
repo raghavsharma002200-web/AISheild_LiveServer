@@ -56,6 +56,10 @@ AIShield enforces authentication across all dashboard routes and APIs. Before la
 | `SECRET_KEY` | Recommended | Random ephemeral | Cryptographic key used to sign session cookies. |
 | `AISHIELD_DEBUG` | Optional | `false` | Set to `true` to enable Flask debug mode (off by default). |
 | `AISHIELD_DB_PATH`| Optional | `aishield.db` | File path to SQLite database for users and alert audits. |
+| `GOOGLE_CLIENT_ID` | Optional (Google Login) | — | Google Cloud OAuth 2.0 Client ID for "Continue with Google". |
+| `GOOGLE_CLIENT_SECRET` | Optional (Google Login) | — | Google Cloud OAuth 2.0 Client Secret. |
+| `GOOGLE_REDIRECT_URI` | Optional | Auto-detected | Explicit callback URL (e.g. `http://127.0.0.1:8080/auth/google/callback`). |
+| `ADMIN_EMAIL` | Optional | — | Google email address automatically promoted to `admin` upon Google login. |
 | `PORT` | Optional | `8080` | Port for Flask web server. |
 
 ### First-Time Login Steps
@@ -87,8 +91,23 @@ AIShield enforces authentication across all dashboard routes and APIs. Before la
 
 3. **Log In to Dashboard**:
    - Navigate to `http://127.0.0.1:8080/login`
-   - Enter your `ADMIN_USERNAME` and `ADMIN_PASSWORD`
+   - Click **Continue with Google** (if Google OAuth is configured below), **Sign Up** for a standard user account, or enter your `ADMIN_USERNAME` and `ADMIN_PASSWORD`.
    - Once authenticated, you will be redirected to the secure operations dashboard.
+
+### Google OAuth 2.0 Setup ("Continue with Google")
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create/select a project, and configure the **OAuth consent screen**.
+2. Click **Create Credentials → OAuth client ID** and choose **Web application**.
+3. Under **Authorized redirect URIs**, add:
+   - `http://127.0.0.1:8080/auth/google/callback`
+   - `http://localhost:8080/auth/google/callback`
+   - *(If hosted on Replit/domain, also add `https://<your-domain>/auth/google/callback`.)*
+4. Copy the generated Client ID and Client Secret into your `.env` file (or Replit **Secrets**):
+   ```env
+   GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=your-client-secret
+   ```
+   *(Optional: set `ADMIN_EMAIL=you@gmail.com` if you want your Google account to automatically receive `admin` privileges.)*
 
 ---
 

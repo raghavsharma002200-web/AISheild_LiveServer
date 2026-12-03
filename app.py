@@ -1,15 +1,17 @@
+import base64
+import hashlib
+import hmac
 import os
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 import secrets
-import hmac
 import time
 import threading
 import re
 import requests
 from datetime import timedelta
 from functools import wraps
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from flask import (
     Flask, render_template, request, jsonify, redirect,
@@ -91,11 +93,11 @@ def validate_csrf():
         if not expected or not token or not hmac.compare_digest(str(token), str(expected)):
             if request.is_json or request.path.startswith(("/api/", "/predict", "/sample/")):
                 return jsonify({"error": "Invalid or missing CSRF token."}), 403
-            return render_template(
-                "login.html",
+            return _render_login_page(
                 error="Security token expired or invalid. Please try again.",
-                username=request.form.get("username", "")
-            ), 403
+                username=request.form.get("username", ""),
+                status_code=403,
+            )
     return None
 
 
@@ -158,6 +160,41 @@ def admin_required(is_api=True):
 # =========================================================================
 # Authentication Routes
 # =========================================================================
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+
+
+def _start_user_session(user: dict, auth_provider: str = "local"):
+    """Clears any prior session state and initializes an authenticated session."""
+    session.clear()
+    session["user_id"] = user["id"]
+    session["username"] = user["username"]
+    session["display_name"] = user.get("display_name") or user["username"]
+    session["role"] = user["role"]
+    session["auth_provider"] = auth_provider
+    if user.get("email"):
+        session["email"] = user["email"]
+    session["last_activity"] = time.time()
+    session["_csrf_token"] = secrets.token_hex(32)
+
+
+def _google_redirect_uri() -> str:
+    configured = (os.environ.get("GOOGLE_REDIRECT_URI") or "").strip()
+    return configured or url_for("google_callback", _external=True)
+
+
+def _render_login_page(error=None, username="", status_code=200):
+    resp = render_template(
+        "login.html",
+        error=error,
+        username=username,
+        google_enabled=auth.is_google_oauth_configured(),
+        google_callback_url=_google_redirect_uri(),
+    )
+    return (resp, status_code) if status_code != 200 else resp
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "GET":
@@ -166,7 +203,7 @@ def login():
             if next_url and auth.is_safe_redirect_url(next_url):
                 return redirect(next_url)
             return redirect(url_for("index"))
-        return render_template("login.html", error=None, username="")
+        return _render_login_page()
 
     # POST request
     username = request.form.get("username", "")
@@ -175,15 +212,9 @@ def login():
 
     user, error = auth.authenticate_user(username, password, client_ip)
     if error or not user:
-        return render_template("login.html", error=auth.GENERIC_AUTH_ERROR, username=username), 401
+        return _render_login_page(error=auth.GENERIC_AUTH_ERROR, username=username, status_code=401)
 
-    # Login successful: establish new session
-    session.clear()
-    session["user_id"] = user["id"]
-    session["username"] = user["username"]
-    session["role"] = user["role"]
-    session["last_activity"] = time.time()
-    session["_csrf_token"] = secrets.token_hex(32)
+    _start_user_session(user, auth_provider="local")
 
     next_url = request.args.get("next") or request.form.get("next")
     if next_url and auth.is_safe_redirect_url(next_url):
@@ -191,32 +222,177 @@ def login():
     return redirect(url_for("index"))
 
 
+def _render_register_page(
+    error=None,
+    first_name="",
+    last_name="",
+    email="",
+    organization="",
+    status_code=200,
+):
+    resp = render_template(
+        "register.html",
+        error=error,
+        first_name=first_name,
+        last_name=last_name,
+        email=email,
+        organization=organization,
+        google_enabled=auth.is_google_oauth_configured(),
+    )
+    return (resp, status_code) if status_code != 200 else resp
+
+
 @app.route("/register", methods=["GET", "POST"])
 @app.route("/signup", methods=["GET", "POST"])
 def register():
-    """Allows any visiting user to sign up and create a user account."""
+    """Allows any visiting user to sign up manually with name, email, and password."""
     if request.method == "GET":
         if "user_id" in session:
             return redirect(url_for("index"))
-        return render_template("register.html", error=None, username="")
+        return _render_register_page()
 
     # POST request
+    first_name = request.form.get("first_name", "")
+    last_name = request.form.get("last_name", "")
+    email = request.form.get("email", "")
+    organization = request.form.get("organization", "")
     username = request.form.get("username", "")
     password = request.form.get("password", "")
     confirm_password = request.form.get("confirm_password", "")
 
-    user, error = auth.register_user(username, password, confirm_password, role="user")
+    user, error = auth.register_user(
+        username=username,
+        password=password,
+        confirm_password=confirm_password,
+        role="user",
+        first_name=first_name,
+        last_name=last_name,
+        email=email,
+        organization=organization,
+    )
     if error:
-        return render_template("register.html", error=error, username=username), 400
+        return _render_register_page(
+            error=error,
+            first_name=first_name,
+            last_name=last_name,
+            email=email,
+            organization=organization,
+            status_code=400,
+        )
 
-    # Auto-login upon successful sign up
-    session.clear()
-    session["user_id"] = user["id"]
-    session["username"] = user["username"]
-    session["role"] = user["role"]
-    session["last_activity"] = time.time()
-    session["_csrf_token"] = secrets.token_hex(32)
+    _start_user_session(user, auth_provider="local")
+    return redirect(url_for("index"))
 
+
+@app.route("/auth/google")
+def google_login():
+    """Initiates Google OAuth 2.0 + PKCE authentication flow."""
+    if not auth.is_google_oauth_configured():
+        return _render_login_page(
+            error=(
+                "Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID and "
+                "GOOGLE_CLIENT_SECRET to your .env file and restart the server."
+            ),
+            status_code=503,
+        )
+
+    state = secrets.token_urlsafe(32)
+    code_verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+    session["google_oauth_state"] = state
+    session["google_code_verifier"] = code_verifier
+
+    next_url = request.args.get("next", "")
+    if next_url and auth.is_safe_redirect_url(next_url):
+        session["oauth_next"] = next_url
+    else:
+        session.pop("oauth_next", None)
+
+    params = {
+        "client_id": os.environ["GOOGLE_CLIENT_ID"].strip(),
+        "redirect_uri": _google_redirect_uri(),
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+        "prompt": "select_account",
+    }
+    return redirect(f"{GOOGLE_AUTH_URL}?{urlencode(params)}")
+
+
+@app.route("/auth/google/callback")
+def google_callback():
+    """Handles Google OAuth 2.0 callback, verifies tokens/state, and signs the user in."""
+    if not auth.is_google_oauth_configured():
+        return _render_login_page(error="Google Sign-In is not configured.", status_code=503)
+
+    if request.args.get("error"):
+        return _render_login_page(error="Google sign-in was cancelled or denied.", status_code=401)
+
+    expected_state = session.pop("google_oauth_state", None)
+    code_verifier = session.pop("google_code_verifier", None)
+    next_url = session.pop("oauth_next", None)
+    received_state = request.args.get("state", "")
+    code = request.args.get("code", "")
+
+    if not expected_state or not received_state or not hmac.compare_digest(str(expected_state), str(received_state)):
+        return _render_login_page(error="Invalid Google login state token. Please try again.", status_code=403)
+
+    if not code or not code_verifier:
+        return _render_login_page(error="Missing Google authorization code. Please try again.", status_code=400)
+
+    try:
+        token_resp = requests.post(
+            GOOGLE_TOKEN_URL,
+            data={
+                "client_id": os.environ["GOOGLE_CLIENT_ID"].strip(),
+                "client_secret": os.environ["GOOGLE_CLIENT_SECRET"].strip(),
+                "code": code,
+                "code_verifier": code_verifier,
+                "grant_type": "authorization_code",
+                "redirect_uri": _google_redirect_uri(),
+            },
+            timeout=10,
+        )
+        if token_resp.status_code != 200:
+            return _render_login_page(error="Failed to verify authorization code with Google.", status_code=401)
+
+        access_token = token_resp.json().get("access_token")
+        if not access_token:
+            return _render_login_page(error="Google did not issue an access token.", status_code=401)
+
+        userinfo_resp = requests.get(
+            GOOGLE_USERINFO_URL,
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=10,
+        )
+        if userinfo_resp.status_code != 200:
+            return _render_login_page(error="Could not fetch Google account profile.", status_code=401)
+
+        profile = userinfo_resp.json()
+    except requests.RequestException:
+        return _render_login_page(error="Unable to reach Google authentication servers.", status_code=502)
+
+    if not profile.get("email_verified"):
+        return _render_login_page(error="Your Google account email must be verified to sign in.", status_code=403)
+
+    user, error = auth.get_or_create_google_user(
+        google_sub=profile.get("sub", ""),
+        email=profile.get("email", ""),
+        full_name=profile.get("name", ""),
+        first_name=profile.get("given_name", ""),
+        last_name=profile.get("family_name", ""),
+    )
+    if error or not user:
+        return _render_login_page(error=error or "Google sign-in failed.", status_code=401)
+
+    _start_user_session(user, auth_provider="google")
+
+    if next_url and auth.is_safe_redirect_url(next_url):
+        return redirect(next_url)
     return redirect(url_for("index"))
 
 
@@ -236,6 +412,8 @@ def logout():
 def index():
     current_user = {
         "username": session.get("username", "User"),
+        "display_name": session.get("display_name") or session.get("username", "User"),
+        "email": session.get("email", ""),
         "role": session.get("role", "user"),
     }
     alert_stats = auth.get_alert_stats()

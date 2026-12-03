@@ -3,18 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AIShield — Create Account</title>
+  <title>AIShield — Sign Up</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <meta name="csrf-token" content="{{ csrf_token() }}">
 </head>
 <body class="login-body">
 
-<div class="login-container">
+<div class="login-container signup-container">
   <div class="card login-card">
     <div class="login-header">
       <span class="shield-icon">🛡️</span>
       <h1>Create Account</h1>
-      <p class="subtitle">Join AIShield Network Intrusion Detection</p>
+      <p class="subtitle">Sign up manually to monitor &amp; analyze server traffic</p>
     </div>
 
     <!-- Inline error banner -->
@@ -25,38 +25,80 @@
     <form id="register-form" method="POST" action="{{ url_for('register') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
+      <div class="form-row-2">
+        <div class="field login-field">
+          <label for="first_name">First Name</label>
+          <input
+            type="text"
+            id="first_name"
+            name="first_name"
+            placeholder="First name"
+            required
+            autocomplete="given-name"
+            autofocus
+            maxlength="50"
+            value="{{ first_name or '' }}"
+          >
+        </div>
+
+        <div class="field login-field">
+          <label for="last_name">Last Name</label>
+          <input
+            type="text"
+            id="last_name"
+            name="last_name"
+            placeholder="Last name"
+            required
+            autocomplete="family-name"
+            maxlength="50"
+            value="{{ last_name or '' }}"
+          >
+        </div>
+      </div>
+
       <div class="field login-field">
-        <label for="username">Username</label>
-        <input 
-          type="text" 
-          id="username" 
-          name="username" 
-          placeholder="Choose a username (3-30 chars)" 
-          required 
-          autocomplete="username" 
-          autofocus
-          minlength="3"
-          maxlength="30"
-          value="{{ username or '' }}"
+        <label for="email">Email Address</label>
+        <input
+          type="email"
+          id="email"
+          name="email"
+          placeholder="you@example.com"
+          required
+          autocomplete="email"
+          maxlength="120"
+          value="{{ email or '' }}"
+        >
+      </div>
+
+      <div class="field login-field">
+        <label for="organization">Organization / Server Name <span class="optional-tag">(Optional)</span></label>
+        <input
+          type="text"
+          id="organization"
+          name="organization"
+          placeholder="e.g., University Lab or Production Server"
+          autocomplete="organization"
+          maxlength="80"
+          value="{{ organization or '' }}"
         >
       </div>
 
       <div class="field login-field">
         <label for="password">Password</label>
         <div class="password-input-wrap">
-          <input 
-            type="password" 
-            id="password" 
-            name="password" 
-            placeholder="At least 6 characters" 
-            required 
+          <input
+            type="password"
+            id="password"
+            name="password"
+            placeholder="At least 6 characters"
+            required
             autocomplete="new-password"
             minlength="6"
           >
-          <button 
-            type="button" 
-            id="toggle-password" 
-            class="password-toggle-btn" 
+          <button
+            type="button"
+            id="toggle-password"
+            class="password-toggle-btn"
             aria-label="Toggle password visibility"
             title="Show/Hide password"
           >
@@ -68,19 +110,19 @@
       <div class="field login-field">
         <label for="confirm_password">Confirm Password</label>
         <div class="password-input-wrap">
-          <input 
-            type="password" 
-            id="confirm_password" 
-            name="confirm_password" 
-            placeholder="Re-enter password" 
-            required 
+          <input
+            type="password"
+            id="confirm_password"
+            name="confirm_password"
+            placeholder="Re-enter password"
+            required
             autocomplete="new-password"
             minlength="6"
           >
-          <button 
-            type="button" 
-            id="toggle-confirm-password" 
-            class="password-toggle-btn" 
+          <button
+            type="button"
+            id="toggle-confirm-password"
+            class="password-toggle-btn"
             aria-label="Toggle confirm password visibility"
             title="Show/Hide password"
           >
@@ -96,6 +138,27 @@
         </button>
       </div>
     </form>
+
+    <div class="auth-divider">
+      <span>or</span>
+    </div>
+
+    <!-- One-click Google Sign-Up -->
+    <a href="{{ url_for('google_login') }}" id="google-register-btn" class="btn google-btn">
+      <svg class="google-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+        <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.22 1.18-3.25 0-6.01-2.19-7-5.15H1.01v3.14C3.05 21.2 7.24 24 12 24z"/>
+        <path fill="#FBBC05" d="M5 14.02c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.16H1.01C.37 7.45 0 8.9 0 10.66c0 1.76.37 3.21 1.01 4.5l3.99-1.14z"/>
+        <path fill="#EA4335" d="M12 4.75c1.79 0 3.41.62 4.68 1.83l3.5-3.5C18.07 1.19 15.3 0 12 0 7.24 0 3.05 2.8 1.01 6.84l3.99 3.14c.99-2.96 3.75-5.23 7-5.23z"/>
+      </svg>
+      <span>Sign up with Google</span>
+    </a>
+
+    {% if not google_enabled %}
+    <p class="google-setup-hint">
+      Google OAuth setup pending: add <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> in <code>.env</code>
+    </p>
+    {% endif %}
 
     <div class="auth-switch-link" style="text-align: center; margin-top: 20px; font-size: 13px; color: var(--muted);">
       Already have an account? <a href="{{ url_for('login') }}" style="color: var(--accent); text-decoration: none; font-weight: 600;">Sign In</a>

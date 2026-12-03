@@ -10,6 +10,8 @@ Authentication, user management, and security utilities for AIShield.
 """
 
 import os
+import re
+import secrets
 import sqlite3
 import time
 from urllib.parse import urlparse, urljoin
@@ -63,8 +65,35 @@ def init_db():
                 username TEXT UNIQUE NOT NULL COLLATE NOCASE,
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL DEFAULT 'user',
+                email TEXT COLLATE NOCASE,
+                first_name TEXT,
+                last_name TEXT,
+                organization TEXT,
+                google_sub TEXT,
+                auth_provider TEXT NOT NULL DEFAULT 'local',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
+        """)
+        # Safely migrate existing SQLite databases created before Google OAuth / profile fields
+        cursor = conn.execute("PRAGMA table_info(users)")
+        existing_cols = {row[1] for row in cursor.fetchall()}
+        if "email" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+        if "first_name" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN first_name TEXT")
+        if "last_name" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN last_name TEXT")
+        if "organization" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN organization TEXT")
+        if "google_sub" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN google_sub TEXT")
+        if "auth_provider" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'local'")
+
+        conn.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub
+            ON users (google_sub)
+            WHERE google_sub IS NOT NULL
         """)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS login_attempts (
@@ -185,64 +214,100 @@ def record_login_attempt(ip_address: str, username: str, success: bool):
     conn.close()
 
 
-def authenticate_user(username: str, password: str, ip_address: str):
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _user_dict(row) -> dict:
+    """Formats a SQLite users row into a safe session user dictionary."""
+    first = (row["first_name"] if "first_name" in row.keys() else "") or ""
+    last = (row["last_name"] if "last_name" in row.keys() else "") or ""
+    full_name = f"{first} {last}".strip()
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "role": row["role"],
+        "email": (row["email"] if "email" in row.keys() else None) or "",
+        "first_name": first,
+        "last_name": last,
+        "display_name": full_name or row["username"],
+    }
+
+
+def authenticate_user(identifier: str, password: str, ip_address: str):
     """
-    Validates credentials with rate limiting.
+    Validates username OR email + password credentials with rate limiting.
     Returns: (user_dict, error_message)
-    Always returns generic error message to prevent username enumeration.
+    Always returns generic error message to prevent account enumeration.
     """
-    username = (username or "").strip()
+    identifier = (identifier or "").strip()
     password = password or ""
 
     # Check rate limit first
     if is_rate_limited(ip_address):
-        # Still record the blocked attempt
-        record_login_attempt(ip_address, username, success=False)
+        record_login_attempt(ip_address, identifier, success=False)
         return None, GENERIC_AUTH_ERROR
 
-    if not username or not password:
-        record_login_attempt(ip_address, username, success=False)
+    if not identifier or not password:
+        record_login_attempt(ip_address, identifier, success=False)
         return None, GENERIC_AUTH_ERROR
 
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT id, username, password_hash, role FROM users WHERE username = ?", (username,))
+    cursor.execute(
+        """
+        SELECT id, username, password_hash, role, email, first_name, last_name
+        FROM users
+        WHERE username = ?
+           OR (email IS NOT NULL AND email != '' AND LOWER(email) = LOWER(?))
+        LIMIT 1
+        """,
+        (identifier, identifier),
+    )
     user = cursor.fetchone()
     conn.close()
 
-    if not user:
-        record_login_attempt(ip_address, username, success=False)
+    if not user or not check_password_hash(user["password_hash"], password):
+        record_login_attempt(ip_address, identifier, success=False)
         return None, GENERIC_AUTH_ERROR
 
-    if not check_password_hash(user["password_hash"], password):
-        record_login_attempt(ip_address, username, success=False)
-        return None, GENERIC_AUTH_ERROR
-
-    # Successful login
-    record_login_attempt(ip_address, username, success=True)
-    return {
-        "id": user["id"],
-        "username": user["username"],
-        "role": user["role"],
-    }, None
+    record_login_attempt(ip_address, identifier, success=True)
+    return _user_dict(user), None
 
 
-def register_user(username: str, password: str, confirm_password: str = None, role: str = "user"):
+def register_user(
+    username: str = "",
+    password: str = "",
+    confirm_password: str = None,
+    role: str = "user",
+    first_name: str = "",
+    last_name: str = "",
+    email: str = "",
+    organization: str = "",
+):
     """
-    Registers a new user in the SQLite database with a hashed password.
-    Returns: (user_dict, error_message)
+    Registers a new user in SQLite with a salted hashed password.
+    Supports full profile registration (First Name, Last Name, Email, Organization)
+    and auto-derives a unique username when omitted.
     """
+    first_name = (first_name or "").strip()
+    last_name = (last_name or "").strip()
+    email = (email or "").strip().lower()
+    organization = (organization or "").strip()[:80]
     username = (username or "").strip()
     password = password or ""
 
-    if not username:
-        return None, "Please provide a username."
-    if len(username) < 3:
-        return None, "Username must be at least 3 characters long."
-    if len(username) > 30:
-        return None, "Username must be under 30 characters."
-    if not username.replace("_", "").replace("-", "").isalnum():
-        return None, "Username may only contain letters, numbers, underscores, and hyphens."
+    if not first_name and not username:
+        return None, "Please enter your first name."
+    if first_name and len(first_name) > 50:
+        return None, "First name must be under 50 characters."
+    if last_name and len(last_name) > 50:
+        return None, "Last name must be under 50 characters."
+
+    if email:
+        if not _EMAIL_RE.match(email) or len(email) > 120:
+            return None, "Please enter a valid email address."
+    elif not username:
+        return None, "Please enter your email address."
 
     if not password:
         return None, "Please provide a password."
@@ -254,34 +319,168 @@ def register_user(username: str, password: str, confirm_password: str = None, ro
 
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT id FROM users WHERE username = ?", (username,))
-    existing = cursor.fetchone()
 
-    if existing:
-        conn.close()
-        return None, f"Username '{username}' is already taken. Please choose another."
+    if email:
+        cursor.execute("SELECT id FROM users WHERE LOWER(email) = ?", (email,))
+        if cursor.fetchone():
+            conn.close()
+            return None, "An account with this email already exists. Please sign in instead."
+
+    if username:
+        if len(username) < 3 or len(username) > 30:
+            conn.close()
+            return None, "Username must be between 3 and 30 characters."
+        if not username.replace("_", "").replace("-", "").isalnum():
+            conn.close()
+            return None, "Username may only contain letters, numbers, underscores, and hyphens."
+        cursor.execute("SELECT id FROM users WHERE username = ?", (username,))
+        if cursor.fetchone():
+            conn.close()
+            return None, f"Username '{username}' is already taken. Please choose another."
+    else:
+        username = _derive_unique_username(cursor, email, f"{first_name} {last_name}".strip())
 
     hashed = generate_password_hash(password)
     try:
         with conn:
             cursor.execute(
-                "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-                (username, hashed, role),
+                """
+                INSERT INTO users (username, password_hash, role, email, first_name, last_name, organization, auth_provider)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'local')
+                """,
+                (username, hashed, role, email or None, first_name, last_name, organization),
             )
             user_id = cursor.lastrowid
         conn.close()
+        display_name = f"{first_name} {last_name}".strip() or username
         return {
             "id": user_id,
             "username": username,
             "role": role,
+            "email": email,
+            "first_name": first_name,
+            "last_name": last_name,
+            "display_name": display_name,
         }, None
     except sqlite3.IntegrityError:
         conn.close()
-        return None, f"Username '{username}' is already taken."
+        return None, "An account with those details already exists."
     except Exception as exc:
         conn.close()
         return None, f"Registration failed: {exc}"
 
+
+def is_google_oauth_configured() -> bool:
+    """Returns True when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are both set."""
+    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    return bool(client_id and client_secret)
+
+
+def _derive_unique_username(cursor, email: str, full_name: str = "") -> str:
+    """Generates a valid, collision-free username from a Google email or display name."""
+    raw = (email.split("@", 1)[0] if email and "@" in email else full_name) or "google_user"
+    base = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw).strip("_-")
+    if len(base) < 3:
+        base = f"user_{base}" if base else "google_user"
+    base = base[:24]
+
+    candidate = base
+    suffix = 1
+    while True:
+        cursor.execute("SELECT id FROM users WHERE username = ?", (candidate,))
+        if not cursor.fetchone():
+            return candidate
+        candidate = f"{base[:20]}_{suffix}"
+        suffix += 1
+
+
+def get_or_create_google_user(
+    google_sub: str,
+    email: str,
+    full_name: str = "",
+    first_name: str = "",
+    last_name: str = "",
+):
+    """
+    Finds or provisions a SQLite user account authenticated via Google OAuth 2.0.
+    Returns: (user_dict, error_message)
+    """
+    google_sub = (google_sub or "").strip()
+    email = (email or "").strip().lower()
+    if not google_sub or not email:
+        return None, "Google account did not return a valid verified email address."
+
+    if not first_name and full_name:
+        parts = full_name.strip().split(None, 1)
+        first_name = parts[0]
+        last_name = last_name or (parts[1] if len(parts) > 1 else "")
+
+    admin_email = (os.environ.get("ADMIN_EMAIL") or "").strip().lower()
+    assigned_role = "admin" if (admin_email and email == admin_email) else "user"
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 1. Existing Google-linked user
+    cursor.execute(
+        "SELECT id, username, role, email, first_name, last_name FROM users WHERE google_sub = ?",
+        (google_sub,),
+    )
+    existing = cursor.fetchone()
+    if existing:
+        if existing["email"] != email:
+            with conn:
+                conn.execute("UPDATE users SET email = ? WHERE id = ?", (email, existing["id"]))
+        res = _user_dict(existing)
+        res["email"] = email
+        conn.close()
+        return res, None
+
+    # 2. Existing user matching verified email -> link google_sub
+    cursor.execute(
+        "SELECT id, username, role, email, first_name, last_name FROM users WHERE LOWER(email) = ?",
+        (email,),
+    )
+    by_email = cursor.fetchone()
+    if by_email:
+        with conn:
+            conn.execute(
+                "UPDATE users SET google_sub = ?, auth_provider = 'google' WHERE id = ?",
+                (google_sub, by_email["id"]),
+            )
+        res = _user_dict(by_email)
+        res["email"] = email
+        conn.close()
+        return res, None
+
+    # 3. Provision a brand-new user record
+    username = _derive_unique_username(cursor, email, full_name)
+    unusable_hash = generate_password_hash(secrets.token_hex(32))
+    try:
+        with conn:
+            cursor.execute(
+                """
+                INSERT INTO users (username, password_hash, role, email, first_name, last_name, google_sub, auth_provider)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'google')
+                """,
+                (username, unusable_hash, assigned_role, email, first_name, last_name, google_sub),
+            )
+            user_id = cursor.lastrowid
+        conn.close()
+        display_name = f"{first_name} {last_name}".strip() or username
+        return {
+            "id": user_id,
+            "username": username,
+            "role": assigned_role,
+            "email": email,
+            "first_name": first_name,
+            "last_name": last_name,
+            "display_name": display_name,
+        }, None
+    except Exception as exc:
+        conn.close()
+        return None, f"Unable to provision Google user: {exc}"
 
 
 def get_user_by_id(user_id: int):
@@ -290,11 +489,14 @@ def get_user_by_id(user_id: int):
         return None
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT id, username, role FROM users WHERE id = ?", (user_id,))
+    cursor.execute(
+        "SELECT id, username, role, email, first_name, last_name FROM users WHERE id = ?",
+        (user_id,),
+    )
     user = cursor.fetchone()
     conn.close()
     if user:
-        return {"id": user["id"], "username": user["username"], "role": user["role"]}
+        return _user_dict(user)
     return None
 
 

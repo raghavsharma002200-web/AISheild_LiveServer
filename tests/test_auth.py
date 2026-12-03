@@ -319,3 +319,147 @@ def test_mutating_requests_without_csrf_are_rejected(client):
     res = client.post("/predict", json={"duration": 0})
     assert res.status_code == 403
     assert "CSRF" in res.get_json()["error"]
+
+
+# =========================================================================
+# 7. Google OAuth 2.0 Sign-In Flow
+# =========================================================================
+def test_google_login_unconfigured_shows_helpful_error(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
+
+    res = client.get("/auth/google")
+    assert res.status_code == 503
+    assert b"Google Sign-In is not configured yet" in res.data
+
+
+def test_google_login_redirects_and_callback_authenticates_user(client, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id.apps.googleusercontent.com")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
+
+    # 1. Start Google login flow
+    res = client.get("/auth/google?next=/")
+    assert res.status_code == 302
+    location = res.headers["Location"]
+    assert "accounts.google.com/o/oauth2/v2/auth" in location
+    assert "code_challenge=" in location
+
+    with client.session_transaction() as sess:
+        state = sess["google_oauth_state"]
+
+    # 2. Invalid state must be rejected with 403
+    bad_cb = client.get("/auth/google/callback?code=fake-code&state=wrong-state")
+    assert bad_cb.status_code == 403
+
+    # Re-initiate to get a fresh state & code_verifier
+    client.get("/auth/google")
+    with client.session_transaction() as sess:
+        valid_state = sess["google_oauth_state"]
+
+    class DummyResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    monkeypatch.setattr(
+        "app.requests.post",
+        lambda *args, **kwargs: DummyResp(200, {"access_token": "mock-google-token"}),
+    )
+    monkeypatch.setattr(
+        "app.requests.get",
+        lambda *args, **kwargs: DummyResp(
+            200,
+            {
+                "sub": "google-sub-123456",
+                "email": "visitor.student@gmail.com",
+                "email_verified": True,
+                "name": "Visitor Student",
+            },
+        ),
+    )
+
+    cb = client.get(f"/auth/google/callback?code=auth-code-xyz&state={valid_state}")
+    assert cb.status_code == 302
+    assert cb.headers["Location"] == "/"
+
+    with client.session_transaction() as sess:
+        assert sess["username"] == "visitor_student"
+        assert sess["role"] == "user"
+        assert sess["auth_provider"] == "google"
+
+    # Dashboard is now accessible
+    dash = client.get("/")
+    assert dash.status_code == 200
+    assert b"Visitor Student" in dash.data or b"visitor_student" in dash.data
+
+
+def test_manual_signup_with_name_email_and_returning_email_login(client):
+    # Fetch register page to get CSRF token
+    reg_page = client.get("/register")
+    assert reg_page.status_code == 200
+    assert b"First Name" in reg_page.data
+    assert b"Last Name" in reg_page.data
+    assert b"Email Address" in reg_page.data
+
+    with client.session_transaction() as sess:
+        csrf = sess["_csrf_token"]
+
+    # Register manually with First Name, Last Name, Email, Organization
+    reg_res = client.post(
+        "/register",
+        data={
+            "first_name": "Priya",
+            "last_name": "Verma",
+            "email": "priya.verma@chitkara.edu.in",
+            "organization": "Chitkara Lab",
+            "password": "MyStrongPassword123!",
+            "confirm_password": "MyStrongPassword123!",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert reg_res.status_code == 302
+    assert reg_res.headers["Location"] == "/"
+
+    dash = client.get("/")
+    assert dash.status_code == 200
+    assert b"Priya Verma" in dash.data
+
+    # Log out
+    with client.session_transaction() as sess:
+        logged_csrf = sess["_csrf_token"]
+    client.post("/logout", data={"csrf_token": logged_csrf})
+
+    # Returning user logs in using their Email Address in the top login bar
+    login_csrf = get_session_csrf_token(client)
+    login_res = client.post(
+        "/login",
+        data={
+            "username": "priya.verma@chitkara.edu.in",
+            "password": "MyStrongPassword123!",
+            "csrf_token": login_csrf,
+        },
+        follow_redirects=False,
+    )
+    assert login_res.status_code == 302
+    assert login_res.headers["Location"] == "/"
+
+    # Duplicate email registration must fail cleanly
+    client.post("/logout", data={"csrf_token": get_session_csrf_token(client)})
+    dup_csrf = get_session_csrf_token(client)
+    dup_res = client.post(
+        "/register",
+        data={
+            "first_name": "Priya",
+            "last_name": "Verma",
+            "email": "priya.verma@chitkara.edu.in",
+            "password": "AnotherPassword123!",
+            "confirm_password": "AnotherPassword123!",
+            "csrf_token": dup_csrf,
+        },
+    )
+    assert dup_res.status_code == 400
+    assert b"already exists" in dup_res.data
